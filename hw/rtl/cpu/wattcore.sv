@@ -621,7 +621,8 @@ module wattcore #(
                         12'h143: stval      <= csr_wd;
                         12'h144: if (mideleg[1]) ssip <= csr_wd[1];
                         12'h180: if (csr_wd[63:60] == 4'd0 || csr_wd[63:60] == 4'd8) begin
-                            satp      <= csr_wd;
+                            // No ASIDs: the field reads as zero.
+                            satp      <= {csr_wd[63:60], 16'b0, csr_wd[43:0]};
                             tlb_valid <= '0;
                         end
                         12'h300: begin
