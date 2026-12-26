@@ -57,6 +57,31 @@ test-boot: boot.hex
 	grep -q 'payload: all checks passed' boot.log
 	grep -q 'BOOT PASS' boot.log
 
+# Boot Linux. LINUX is a kernel source tree; 64 MB of DRAM is simulated.
+LINUX ?= linux
+
+linux/Image: $(SW)/linux_boot/build.sh $(SW)/linux_boot/init.c $(SW)/linux_boot/wattstone.config
+	$(SW)/linux_boot/build.sh $(LINUX) obj_linux
+	mkdir -p linux && cp obj_linux/arch/riscv/boot/Image $@
+
+linux/boot.dtb: $(DTS)
+	mkdir -p linux
+	sed -e 's/clock-frequency = <50000000>/clock-frequency = <1843200>/' \
+	    -e 's/0x0 0x10000000>;   \/\* 256 MB \*\//0x0 0x04000000>;/' $(DTS) | dtc -I dts -O dtb -p 4096 -o $@ -
+
+linux/boot.hex: linux/Image linux/boot.dtb
+	$(MAKE) -C $(OPENSBI) O=$(CURDIR)/linux/sbi PLATFORM=generic CROSS_COMPILE=$(SBI_CROSS) \
+	    PLATFORM_RISCV_XLEN=64 PLATFORM_RISCV_ISA=rv64imac_zicsr_zifencei PLATFORM_RISCV_ABI=lp64 \
+	    FW_PAYLOAD_PATH=$(CURDIR)/linux/Image FW_FDT_PATH=$(CURDIR)/linux/boot.dtb \
+	    FW_PAYLOAD_FDT_OFFSET=0x2000000
+	python3 -c "d=open('linux/sbi/platform/generic/firmware/fw_payload.bin','rb').read(); d+=bytes(-len(d)%32); print('\n'.join(d[i:i+32][::-1].hex() for i in range(0,len(d),32)))" > $@
+
+test-linux: linux/boot.hex
+	verilator $(VFLAGS) -O3 --x-assign fast --x-initial fast -CFLAGS -O3 -GMEM_LOG2=21 --top-module tb_boot --Mdir obj_boot_linux $(SOC) tb_boot.sv $(GPU)
+	./obj_boot_linux/Vtb_boot +hex=linux/boot.hex "+marker=wattstone-init: done" +max-cycles=2000000000 | tee linux.log
+	grep -q 'wattstone-init: done' linux.log
+	grep -q 'BOOT PASS' linux.log
+
 # Official RISC-V instruction tests (checkout of riscv-software-src/riscv-tests).
 RISCV_TESTS ?= riscv-tests
 
@@ -65,4 +90,4 @@ test-isa:
 	./run_isa.sh $(RISCV_TESTS) ./obj_isa/Vtb_isa $(CROSS)
 
 clean:
-	rm -rf obj_boot obj_sbi payload.elf payload.bin boot.dtb boot.hex boot.log obj_uncore obj_soc obj_soc_noic obj_isa isa wattstone.dtb firmware.elf firmware.bin firmware.hex
+	rm -rf linux obj_linux obj_boot_linux linux.log obj_boot obj_sbi payload.elf payload.bin boot.dtb boot.hex boot.log obj_uncore obj_soc obj_soc_noic obj_isa isa wattstone.dtb firmware.elf firmware.bin firmware.hex
